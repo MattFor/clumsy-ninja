@@ -2,7 +2,10 @@ import base64
 import hashlib
 import itertools
 import re
+import shutil
 import struct
+import subprocess
+import tempfile
 import unittest
 import zlib
 from importlib.machinery import SourceFileLoader
@@ -160,6 +163,65 @@ class Storage(unittest.TestCase):
 			patch.remove_storage_access(self.manifest("CAMERA", "VIBRATE", "one", "two"))
 
 
+class DrawnMovements(unittest.TestCase):
+	def test_hooks_lead_into_the_new_code(self):
+		code = zlib.decompress(base64.b64decode(patch.DRAWN_CODE))
+		end = patch.DRAWN_PLACE + len(code)
+		self.assertLess(end, 0x947128)  # QuestManager::StartNewTerm
+		for at, old, new in patch.DRAWN_HOOKS:
+			self.assertEqual(len(old), len(new))
+			distance = struct.unpack("<I", new)[0] & 0x3FFFFFF
+			target = at + 4 * (distance - (distance >> 25 << 26))
+			self.assertTrue(patch.DRAWN_PLACE <= target < end)
+
+	@unittest.skipUnless(shutil.which("clang"), "needs clang")
+	def test_objects_are_shown_between_their_last_two_places(self):
+		with tempfile.TemporaryDirectory() as folder:
+			source = Path(__file__).with_name("smooth_test.c")
+			subprocess.run(["clang", "-Wall", "-Werror", "-o", f"{folder}/test", source, "-lm"], check=True)
+			subprocess.run([f"{folder}/test"], check=True)
+
+
+class Notifications(unittest.TestCase):
+	def test_twin_follows_its_element(self):
+		pool = string_pool("name", "manifest", "uses-permission", "INTERNET", "WAKE_LOCK")
+		asked = b"".join(node(0x0102, 2, (0, i, 3, i)) + node(0x0103, 2) for i in (3, 4))
+		chunks = pool + struct.pack("<HHII", 0x0180, 8, 12, 0x01010003) + node(0x0102, 1) + asked + node(0x0103, 1)
+		out = patch.add_twin(struct.pack("<HHI", 3, 8, 8 + len(chunks)) + chunks, "INTERNET", "POST_NOTIFICATIONS")
+		self.assertEqual(struct.unpack_from("<I", out, 4)[0], len(out))
+		names = [value for tag, attributes in elements(out) for value in attributes.values()]
+		self.assertEqual(names, ["INTERNET", "POST_NOTIFICATIONS", "WAKE_LOCK"])
+		tags = [tag for tag, _ in elements(out)]
+		self.assertEqual(tags, ["manifest", *["uses-permission", "/uses-permission"] * 3, "/manifest"])
+		with self.assertRaises(SystemExit):
+			patch.add_twin(out, "CAMERA", "POST_NOTIFICATIONS")
+
+	def test_dex_holds_the_classes_that_replace_the_game_s(self):
+		dex = zlib.decompress(base64.b64decode(patch.NOTIFICATION_DEX))
+		self.assertEqual(struct.unpack_from("<I", dex, 32)[0], len(dex))
+		for name in ("NmgNotification", "NmgNotificationReceiver"):
+			self.assertIn(f"Lorg/naturalmotion/NmgSystem/{name};".encode(), dex)
+		# the library registers these; a missing one ends the game at its start
+		for name in ("onNativeInit", "LocalNotificationCallback", "PushNotificationCallback", "SetDeviceTokenCallback"):
+			self.assertIn(name.encode() + b"\0", dex)
+		self.assertIn(b"shouldShowRequestPermissionRationale\0", dex)
+		# PHOTO_ENTRY calls this
+		self.assertIn(b"RemoveLocalNotificationFromScheduledList\0", dex)
+
+	def test_a_release_updates_the_copy_before_it(self):
+		old, new = (struct.unpack("<HBBI", code)[3] for code in patch.VERSION_CODE)
+		self.assertEqual(old, 13300053)
+		self.assertGreater(new, old)
+		mov, movk = struct.unpack("<II", patch.VERSION_READ[2])
+		self.assertEqual((mov >> 5 & 0xFFFF) | (movk >> 5 & 0xFFFF) << 16, old)
+		halves = struct.unpack("<HHHH", patch.VERSION_READ_32[2])
+		low, high = (
+			(a & 0xF) << 12 | (a >> 10 & 1) << 11 | (b >> 12 & 7) << 8 | b & 0xFF
+			for a, b in zip(halves[::2], halves[1::2], strict=True)
+		)
+		self.assertEqual(low | high << 16, old)
+
+
 class Cutout(unittest.TestCase):
 	def test_application_class_is_replaced_in_place(self):
 		old, new = (name.encode("utf-16-le") for name in patch.APP_CLASS)
@@ -200,6 +262,11 @@ class Library(unittest.TestCase):
 		"DRAIN",
 		"SCREEN_ON",
 		"STORAGE",
+		"VERSION_READ",
+		"NO_ADVERTS",
+		"NO_RATING",
+		"REPLAY_START",
+		"REPLAY_CAVE",
 		"SEARCH_FIRST",
 		"SEARCH_OBB",
 		"SEARCH_APK",
@@ -215,10 +282,34 @@ class Library(unittest.TestCase):
 		"EDITION_CAVE",
 	)
 
+	def patches(self):
+		return [getattr(patch, name) for name in self.CODE] + list(patch.REPLAY_HOOKS)
+
+	def test_replay_hooks_call_the_start_of_a_function(self):
+		start, _, cave = patch.REPLAY_CAVE
+		for offset, _, new in patch.REPLAY_HOOKS:
+			(call,) = struct.unpack("<I", new)
+			self.assertEqual(call >> 26, 0b100101)
+			at = offset + ((call & 0x3FFFFFF) - ((call & 0x2000000) << 1)) * 4 - start
+			self.assertIn(at, range(len(cave)))
+			self.assertTrue(at == 0 or cave[at - 4 : at] == bytes.fromhex("c0035fd6"))  # after the `ret` of another
+
+	def test_a_changed_dex_has_the_right_checksums(self):
+		offset, old, new = patch.PHOTO_ENTRY
+		self.assertEqual(len(old), len(new))
+		dex = patch.patch_dex(bytes(offset) + old + bytes(8))
+		self.assertEqual(dex[offset:], new + bytes(8))
+		self.assertEqual(dex[12:32], hashlib.sha1(dex[32:]).digest())
+		self.assertEqual(struct.unpack_from("<I", dex, 8)[0], zlib.adler32(dex[12:]))
+
+	def test_a_photo_has_the_name_of_its_format(self):
+		_, old, new = patch.PHOTO
+		self.assertEqual((len(new), new[:-4], new[-4:]), (len(old), old[:-4], b".jpg"))
+
 	def test_settings_page_shows_the_version_of_the_tool(self):
 		offset, _, text = patch.EDITION_TEXT
 		self.assertEqual(text.rstrip(b"\0"), patch.EDITION)
-		self.assertIn(f"\nMattFor Edition v{patch.VERSION}\n".encode(), patch.EDITION)
+		self.assertIn(f"\nMattFor Edition v{patch.VERSION}".encode(), patch.EDITION)
 		self.assertRegex(patch.VERSION, r"^\d+\.\d+\.\d+$")
 		# mov w21, #size and adr x10, text
 		self.assertEqual(struct.unpack("<I", patch.EDITION_SIZE[2])[0], 0x52800015 | len(patch.EDITION) << 5)
@@ -234,13 +325,13 @@ class Library(unittest.TestCase):
 		self.assertGreaterEqual([int(n) for n in patch.VERSION.split(".")], [int(n) for n in released.groups()])
 
 	def test_code_patches_replace_whole_instructions(self):
-		for offset, old, new in (getattr(patch, name) for name in self.CODE):
+		for offset, old, new in self.patches():
 			self.assertEqual(len(old), len(new))
 			self.assertEqual(len(old) % 4, 0)
 			self.assertEqual(offset % 4, 0)
 
 	def test_code_patches_do_not_overlap(self):
-		spans = sorted((offset, offset + len(old)) for offset, old, _ in (getattr(patch, name) for name in self.CODE))
+		spans = sorted((offset, offset + len(old)) for offset, old, _ in self.patches())
 		for (_, end), (start, _) in itertools.pairwise(spans):
 			self.assertLessEqual(end, start)
 
@@ -283,6 +374,105 @@ class Screens(unittest.TestCase):
 	def test_push_keeps_the_type_of_a_value(self):
 		self.assertEqual(patch.push("a", 1, True, False), b"\x96\x0c\0" + b"\0a\0" + b"\7\1\0\0\0" + b"\5\1" + b"\5\0")
 
+	def run_script(self, code, scope):
+		"""Run the few instructions that the arithmetic of the screens uses."""
+		stack, at = [], 0
+		while at < len(code):
+			op, size = code[at : at + 1], 1 if code[at] < 0x80 else 3 + struct.unpack_from("<H", code, at + 1)[0]
+			body, at = code[at + 3 : at + size], at + size
+			if op == b"\x96":
+				while body:
+					if body[0] == 0:
+						text, body = body[1:].split(b"\0", 1)
+						stack.append(text.decode())
+					else:
+						stack.append(struct.unpack_from("<i", body, 1)[0])
+						body = body[5:]
+			elif op[0] == patch.IF:
+				at += struct.unpack("<h", body)[0] if stack.pop() else 0
+			elif op == patch.GET:
+				stack.append(scope[stack.pop()])
+			elif op == patch.NOT:
+				stack.append(not stack.pop())
+			elif op == patch.POP:
+				stack.pop()
+			elif op == patch.TIMER:
+				stack.append(scope["now"])
+			elif op == patch.CALL:
+				self.assertEqual((name := stack.pop(), stack.pop()), (name, 0))
+				stack.append(scope[name]())
+			elif op == patch.CALL_METHOD:
+				name, owner = stack.pop(), stack.pop()
+				stack.append(owner[name](*[stack.pop() for _ in range(stack.pop())]))
+			elif op in (patch.SET, patch.LOCAL):
+				value = stack.pop()
+				scope[stack.pop()] = value
+			elif op == patch.MEMBER:
+				name, owner = stack.pop(), stack.pop()
+				stack.append(len(owner) if name == "length" else owner.get(name))
+			elif op == patch.SET_MEMBER:
+				value, name = stack.pop(), stack.pop()
+				stack.pop()[name] = value
+			else:
+				right, left = stack.pop(), stack.pop()
+				stack.append({patch.SUBTRACT: left - right, patch.MULTIPLY: left * right}.get(op, left / (right or 1)))
+		self.assertEqual(stack, [])
+
+	def test_path_returns_to_the_belt_of_a_replay_once(self):
+		sized = []
+		scope = {"ResizeStage": lambda: sized.append(1), "_root": {}, "menuData": {"belts": [{}] * 99}}
+		scope["currentPosition"] = 91  # level 9 of 99, counted from the top
+		self.run_script(patch.PATH_POSITION, scope)
+		self.assertEqual((scope["currentPosition"], sized), (91, [1]))
+		scope["_root"]["replayLevel"] = 1
+		self.run_script(patch.PATH_POSITION, scope)
+		self.assertEqual((scope["currentPosition"], scope["_root"]["replayLevel"]), (99, 0))
+
+	def test_rewind_takes_the_same_time_at_each_frame_rate(self):
+		code = patch.push("cf") + patch.read("cf") + patch.REWIND_STEP + patch.SET
+		for rate in (30, 60, 120):
+			scope = {"cf": 90, "now": 0}
+			for frame in range(1, 2 * rate + 1):
+				scope |= {"rewindTime": scope["now"], "now": round(frame * 1000 / rate)}
+				self.run_script(code, scope)
+			self.assertAlmostEqual(scope["cf"], 30)
+
+	def test_loading_texts_fit_the_width(self):
+		for width, height in ((640, 960), (1080, 1920), (1440, 3120), (1536, 2048)):
+			texts = {"mc_hint": {}, "btn_policy": {}}
+			scale = height * 100 / 1024
+			scope = {"Stage": {"width": width}, "bg": {"_yscale": scale}, "Math": {"min": min}}
+			self.run_script(patch.LOADING_TEXTS, scope | {"mc_main": {"mc_content": texts}})
+			for text in texts.values():
+				self.assertEqual(text["_xscale"], text["_yscale"])
+				self.assertLessEqual(text["_xscale"], 100)
+				self.assertLess(578 * scale / 100 * text["_xscale"] / 100, width * 0.9)
+
+	def test_info_parts_are_whole_tags_with_new_ids(self):
+		camera = bytearray(0x7000)
+		for start, size, _ in patch.INFO_TAGS:
+			struct.pack_into("<HI", camera, start, 2 << 6 | 63, size - 6)
+		tags, at, codes = patch.info_tags(bytes(camera)), 0, []
+		while at < len(tags):
+			code, size = struct.unpack_from("<HI", tags, at)
+			codes.append(code >> 6)
+			at += 6 + size
+		self.assertEqual((at, codes), (len(tags), [2, 2, 2, 2, 71, 71, 37, 39, 56]))
+		self.assertEqual([struct.unpack_from("<H", tags, 6)[0], struct.unpack_from("<H", tags, 78)[0]], [300, 301])
+
+	def test_text_table_gets_one_text_in_each_language(self):
+		def pack(*texts):
+			return b"".join(struct.pack("<I", len(text.encode())) + text.encode() + b"\0" for text in texts)
+
+		names = [*patch.INFO_TEXTS, "KOREAN"]
+		head = struct.pack("<I", 6) + pack(*names)
+		old = pack("TXT_OK", *"abcdef")
+		texts = [*patch.INFO_TEXTS.values(), patch.INFO_TEXTS["US ENGLISH"]]
+		out = patch.add_text(head + struct.pack("<I", 1) + old)
+		self.assertEqual(out, head + struct.pack("<I", 2) + old + pack("TXT_BELT_REPLAY_INFO", *texts))
+		with self.assertRaises(SystemExit):
+			patch.add_text(struct.pack("<I", 1) + pack("KOREAN") + struct.pack("<I", 0))
+
 	def test_splice_corrects_jumps_and_function_sizes(self):
 		# a function with a loop: jump over the old code to the end, old code, jump back to the start
 		loop = jump(3 + 5) + self.STOP * 3 + jump(-13)
@@ -313,6 +503,8 @@ class Screens(unittest.TestCase):
 		size, movie = screen(patch.push("text"))
 		self.assertEqual(out[:16], gfx[:12] + size)
 		self.assertEqual(zlib.decompress(out[16:]), movie)
+		more = zlib.decompress(patch.patch_screen(gfx, hashlib.sha256(gfx).hexdigest(), 8, edits, b"new tag")[16:])
+		self.assertEqual(more, movie[:4] + struct.pack("<I", len(more)) + b"new tag" + movie[8:])
 		with self.assertRaises(SystemExit):
 			patch.patch_screen(gfx, "0" * 64, 8, edits)
 

@@ -3,8 +3,7 @@
 Clumsy Ninja for Android went offline-only in 2018. Its sign-in fails and its cloud save does nothing, so the
 progress lives only on the phone. On a current phone the game has more problems. This page covers each.
 
-Everything here is for build 1.33.5 of `com.naturalmotion.clumsyninja` on a 64-bit ARM phone, with your own copy of
-the game. A patched copy needs Android 8 or later.
+Everything here is for build 1.33.5 of `com.naturalmotion.clumsyninja` on a 64-bit ARM phone. A patched copy needs Android 8 or later.
 
 ## The storage permission screen never goes away
 
@@ -14,7 +13,7 @@ permission, so a new install stops at this screen.
 Every patched copy starts without the question. The game keeps its data file and its save in its own folders, which need
 no permission. The patch tells the game that it has the permission, and removes the permission from the manifest.
 
-A photo that you save from the game goes to `DCIM/Camera`. Android 11 and later allow that without a permission. On
+A photo from the game goes to `DCIM/Camera`. Android 11 and later allow that without a permission. On
 Android 8 to 10 the photo stays in the photo book of the game and does not reach the gallery.
 
 The Google Play copy still asks. Grant it the permission over adb, and again after every reinstall:
@@ -34,7 +33,8 @@ On a Galaxy S24 Ultra the picture is 3120 pixels high and the window was 2991. A
 pixels above the finger.
 
 Every patched copy has the fix: the game window covers the cutout, so the picture and the touch match. The patch adds
-one small class as `classes2.dex` and names it as the application class in the manifest. The class sets the cutout
+one small class as `classes2.dex` and names it as the application class in the manifest. The game's own classes move to
+`classes4.dex`. The class sets the cutout
 mode of the game window to `shortEdges`. Its source is in `src/`.
 
 Checked on that phone with Android 17: the window is 3120 pixels high and the picture is shown at its own size.
@@ -52,9 +52,9 @@ every move. The camera then moves on every frame of a drag, and grabbing the nin
 
 ## Every return to the game shows a loading screen
 
-When you come back from the home screen or another app, the game keeps its graphics and sound in memory. It still shows
-a loading screen for a few seconds. Behind it, the game moves the ninja into a new activity, such as sleep or yoga, and
-runs the time you were away.
+While the home screen or another app is in front, the game keeps its graphics and sound in memory. It still shows a
+loading screen for a few seconds at the return. Behind it, the game moves the ninja into a new activity, such as sleep
+or yoga, and catches up on the time in between.
 
 Every patched copy skips that step after a break of less than 30 minutes. The ninja goes on with what he was doing, and
 an open store or window stays open. The quest pause timer and the XP boost icon come back as before. After 30 minutes or
@@ -63,7 +63,7 @@ more, the game shows the loading screen and a new activity as before.
 ## The screen turns off, or dark mode restarts the game
 
 The game can keep the screen on, but nothing in it ever asks for that. Every patched copy keeps the screen on while the
-game is open. Close the game when you stop playing, or it uses the battery until you do.
+game is open. An open game uses the battery until it is closed.
 
 Android also starts the game's activity again when dark mode changes or a Bluetooth keyboard connects. The manifest of a
 patched copy tells Android that the game goes on through these changes.
@@ -100,8 +100,19 @@ it, and the game ships with the slowest value:
 | 1    | fixed 60 Hz         | 60          |
 | 0    | the real frame time | 60          |
 
-Nothing in the library writes the mode after start-up, so `clumsy-ninja-patch` changes its initial value in your copy
-of the package. `--fps 60` selects mode 1. `--fps 120` selects mode 0 and raises the frame limit to 120.
+Nothing in the library writes the mode after start-up, so `clumsy-ninja-patch` changes its initial value in the patched
+copy. `--fps 60` selects mode 1. `--fps 120` selects mode 0 and raises the frame limit to 120.
+
+The menus have a rate of their own: the UI library runs their files at 30 frames per second. The scripts that slide,
+fade and drag the menus ran only that often, so a menu still moved in steps of 33 milliseconds. A copy made with
+`--name-editor` runs these scripts at each frame of the game. On a Galaxy S24 Ultra with `--fps 120`, the Ninja Path
+moved 30 times per second before, and 84 to 109 times after. The scripts read the clock, so a slide takes as long as
+before. One picture of the story book counted frames in place of time, and the tool changes its script.
+
+Other movements are drawn into the UI files, such as the window of a new level. They have a fixed place for each of the
+30 frames. The patch shows each object between its last two places, so a movement is one frame (33 milliseconds) late.
+The frames, their sounds and their scripts stay where they were. A jump stays a jump: the patch leaves out a long step
+of an object that stood still, a very long step, and the first frame of a loop. The code is in `src/smooth.c`.
 
 ```sh
 adb shell pm path --user 0 com.naturalmotion.clumsyninja   # prints package:/data/app/…/base.apk
@@ -132,8 +143,7 @@ currently disabled on your device".
 
 `--free-store` grants the purchase instead, with the game's own code for a completed purchase: the gems, coins or items
 arrive, and the game shows "Purchase successful". Checked on the phone: a gem pack and a coin pack in a row, and both
-amounts were still there after a restart. A pack bought from the "You need more gems!" window of an outfit works the
-same way.
+amounts were still there after a restart.
 
 ## The ninja's name cannot be changed
 
@@ -159,11 +169,11 @@ The belt screen opens each time the ninja reaches a new belt, first at level 3. 
   name with many wide letters, such as `W`, can still be cut off at the edges there.
 - Only plain letters, digits and signs stay (ASCII). The patch removes every other character, such as `ł` or `é`. With
   one of those in the name, the game would refuse its own save at the next start and replace it with a new one.
-- A save from before the patch keeps working. The game gives every new save the name "Ninja!". Until you choose another
-  name, the title is "Customisation", the belt screen says "You" and nothing is under the level bar. To get this back,
+- A save from before the patch keeps working. The game gives every new save the name "Ninja!". Until another name
+  is chosen, the title is "Customisation", the belt screen says "You" and nothing is under the level bar. To get this back,
   enter `Ninja!`.
 
-The tool reads three screens from the data file, changes their scripts and puts them into the APK. The data file itself
+The tool reads four screens from the data file, changes their scripts and puts them into the APK. The data file itself
 stays as it is, on the computer and on the phone. The game looks for a file in the data file first and in the APK after
 that, so the patch swaps the two.
 
@@ -198,11 +208,79 @@ the manifest. Only adb can use the provider for the computer. The code asks for 
 
 `--debuggable` stays for `adb backup` and a debugger. A backup does not need it.
 
+## A belt ceremony plays only once
+
+The Ninja Path shows all belts, but the ceremony of a belt plays only on the day the ninja gets it. On a copy made with
+`--name-editor`, a tap on a reached belt closes the path and plays that ceremony. After it, the path opens again at that
+belt. A tap on a belt that is not reached does nothing. The game opens the path only after a level with a new belt.
+
+An info button in the header of the path opens a window with one sentence about the replay. A tap at any place or the
+Back button closes it. The button is the round "i" of the game's camera screen, and the window is the game's own small
+one. The tool takes the picture of the button from the data file and adds the sentence to the text table of the game, in
+its five languages: English, French, German, Italian and Spanish.
+
+The game gives the rewards of a level first and then puts three events in a queue: the smoke, the ceremony and the path.
+The replay puts only these three in the queue. Three steps of the ceremony stay out of it: the message about a new level
+to the rest of the game, the belt for the inventory, and the picture for sharing. The save stays as it was.
+
+## The Ninja Path opens at the wrong level
+
+After a new belt, the path scrolls to the level of the ninja. Its script divides the height of the screen by the scale
+of the screen, but the game sets that scale one step later. With a scale of 2, as on a Galaxy S24 Ultra, the path stops
+14 levels too high. On a copy made with `--name-editor`, the script sets the scale first.
+
+## The tips of the loading screen are cut off
+
+The loading screen is made for a screen of 2:3 up to 9:16. Its picture and its texts have a scale that fits the height.
+On a screen of 9:19.5, only 473 of the 578 units of a line are visible. On a copy made with `--name-editor`, the tip and
+the line about the privacy policy get a scale that fits the width.
+
+## Windows with offers open by themselves
+
+The data of the game describes 89 windows that open after a level-up, a start or a purchase: packs, sales and items.
+Another one asks for a rating. Their server and their sales are gone.
+
+In every patched copy, none of them opens by itself. The store, its packs and the settings page work as before. The
+windows of the story, the daily gift and the question for missing gems also stay.
+
+That question opens after a purchase with too few gems or coins, and it lists three packs. With `--name-editor` it lists
+none: it says what is missing, and its button "Show more" opens the store.
+
+## No reminder arrives
+
+The game can remind the player of a tired ninja, a finished repair or a new gift. Five changes in Android stopped that:
+
+- Android 13 wants a permission for notifications that the game never asks for.
+- Android 12 refuses the kind of alarm that the game plans.
+- Android 8 no longer gives such an alarm to a game that is closed.
+- Android 8 also stops a closed game from the start of a service, which the game used to show the reminder.
+- Android 8 shows no notification without a channel.
+
+Every patched copy has a new class for the reminders, in the place of the game's class of the same name. Its source is in
+`src/org/naturalmotion/NmgSystem`, and the tool adds it as `classes.dex`. The game still decides what to say and when.
+Android asks for the permission after a "Yes" to the game's own question about reminders, or at the next start when the
+game already has its answer. After one "no" the game does not ask again and shows no reminders. The settings of Android
+for the app can turn them on later. The class plans the reminders again after a restart of the phone and after an update of the
+game. They can be some minutes late, because Android groups the alarms of closed apps.
+
+The messages from the servers of the game are gone for good.
+
+## A saved photo looks damaged
+
+The game copies a photo to `DCIM/Camera` and then adds an entry with the path of that file to Android's list of pictures.
+Android 10 and later do not let an app set the path. The entry gets a number as its name and has no file, so the gallery
+shows a damaged picture. The photo itself is complete, but it stays out of the gallery until Android scans the storage
+again.
+
+Every patched copy asks Android to scan the new file and adds no entry of its own. The photo is in the gallery at once.
+
+The photos also had a wrong ending: JPEG data in a file with the name of a PNG. Some apps refuse such a file. Every
+patched copy names the file `.jpg`. An older photo is complete: rename it from `.png` to `.jpg`.
+
 ## What the settings page shows
 
-The page ends with the revision and the build version of the game. Every patched copy adds two lines there: the release
-of this tool and `ko-fi.com/mattfor`. A tap on the second line opens that page in the browser. The original credits stay
-as they are.
+The page ends with the revision and the build version of the game. Every patched copy adds the release of this tool and a
+button that opens `ko-fi.com/mattfor` in the browser. The original credits stay as they are.
 
 ## Install the patched copy
 

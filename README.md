@@ -1,9 +1,9 @@
-# Clumsy Ninja Patch
+# Clumsy Ninja
 
-[![CI](https://github.com/MattFor/clumsy-ninja-patch/actions/workflows/ci.yml/badge.svg)](https://github.com/MattFor/clumsy-ninja-patch/actions/workflows/ci.yml)
+[![CI](https://github.com/MattFor/clumsy-ninja/actions/workflows/ci.yml/badge.svg)](https://github.com/MattFor/clumsy-ninja/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Patches your own copy of Clumsy Ninja for Android: touch fixes, 60 or 120 frames per second, a free store and a save backup.
+Patches a copy of Clumsy Ninja for Android: touch fixes, 60 or 120 frames per second, a free store and a save backup.
 
 ![Clumsy Ninja on an Android phone: the ninja with his name under the level bar, the name editor, the outfits, and the gem store](docs/images/showcase.png)
 
@@ -14,9 +14,14 @@ Patches your own copy of Clumsy Ninja for Android: touch fixes, 60 or 120 frames
 - Make the camera follow a finger. The game ignores a move shorter than 2% of the screen, so a drag moved the camera in jumps of up to 62 pixels.
 - Start in about 3 seconds. A copy at 120 frames per second took a minute to load, and every start and return showed a black screen.
 - Come back to the game without a loading screen. After a break of less than 30 minutes, the ninja goes on with what he was doing.
-- Lift the limit of 30 frames per second. `--fps 60` and `--fps 120` change the fixed step of the engine in your copy of the package.
+- Lift the limit of 30 frames per second. `--fps 60` and `--fps 120` change the fixed step of the engine in the patched copy.
 - Make the store free with `--free-store`. The game went offline in 2018, and its store refuses every purchase.
 - Name the ninja with `--name-editor`. The game has an editor for the name, but no player can open it. The name appears under the level bar and replaces "You" on the belt screen.
+- See a belt ceremony again. On a copy made with `--name-editor`, a tap on a reached belt of the Ninja Path plays its ceremony. An info button on the path explains it. The replay changes nothing in the save.
+- Read the tips of the loading screen, and find the Ninja Path at the right level. On a tall screen, `--name-editor` corrects both.
+- Play without adverts. No window about packs, sales or a rating opens by itself, and the store opens from its own button.
+- Get the reminders of the game. Since Android 12, not one of them arrived.
+- Save photos that open. On Android 10 and later, the game put a damaged picture into the gallery in place of the photo.
 - Back up and restore the save. Hold the icon of the game: "Back up save" writes one zip file, and "Restore save" puts it back, on another phone too.
 - The tool refuses every other build of the game. It compares the hash of the game library before it changes a byte.
 - It signs the result with a key of its own and keeps the key, so a later patched copy installs over the first.
@@ -25,13 +30,13 @@ Patches your own copy of Clumsy Ninja for Android: touch fixes, 60 or 120 frames
 ## Requirements
 
 - Python 3, a JDK (`keytool`), the Android build-tools (`zipalign`, `apksigner`) and `adb`
-- Your own copy of the game, installed on a 64-bit ARM phone with Android 8 or later
+- The game, installed on a 64-bit ARM phone with Android 8 or later
 
 ## Install
 
 ```sh
-git clone https://github.com/MattFor/clumsy-ninja-patch
-cd clumsy-ninja-patch
+git clone https://github.com/MattFor/clumsy-ninja
+cd clumsy-ninja
 ./install
 ```
 
@@ -46,9 +51,9 @@ clumsy-ninja-patch base.apk patched.apk --fps 120 --free-store
 ```
 
 > [!CAUTION]
-> Android installs the patched copy only after you remove the original. That deletes the progress made so far.
+> Android installs the patched copy only after the original is removed. That deletes the progress made so far.
 
-Long play at 120 frames per second is not tested, and `--fps 60` is not measured on a device. The menus stay at 30 frames per second. `--name-editor` also needs the data file of the game. [docs/details.md](docs/details.md) has the install steps, the save backup, the name editor and how the patch works.
+Long play at 120 frames per second is not tested, and `--fps 60` is not measured on a device. The menus move at the frame rate of the game only with `--name-editor`; without it they stay at 30 frames per second. `--name-editor` also needs the data file of the game. [docs/details.md](docs/details.md) has the install steps, the save backup, the name editor and how the patch works.
 
 ## Removal
 

@@ -1,6 +1,6 @@
 #!/bin/sh
 
-# Install clumsy-ninja-patch for the current user.
+# Install clumsy-ninja for the current user.
 #
 #   ./install            link bin/clumsy-ninja-patch into ~/.local/bin
 #   ./install --remove   remove that link

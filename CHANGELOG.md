@@ -5,6 +5,34 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- A tap on a reached belt of the Ninja Path plays the ceremony of that belt again. The replay gives no rewards and
+  changes nothing in the save. An info button on the path explains it. This is part of `--name-editor`.
+- The settings page has a button for `ko-fi.com/mattfor` in place of a line of text.
+
+### Changed
+
+- With `--name-editor`, the menus and their windows move at the frame rate of the game. They moved in 30 steps per second
+  at any `--fps`.
+- Windows about packs, sales and a sign-in no longer open by themselves, and the game no longer asks for a rating. The
+  store still opens from its button.
+- With `--name-editor`, the window "You need more gems!" lists no packs. Its button opens the store.
+- A patched copy has a higher version code than the original, so Android installs it as an update.
+
+### Fixed
+
+- Reminders arrive on Android 8 and later, also after a restart of the phone. Android 13 and later ask for the
+  permission once the game has its own "yes".
+- A saved photo appears in the gallery at once. On Android 10 and later, the gallery showed a damaged picture in its place
+  until the next scan of the phone. The file now also has the right ending, `.jpg` in place of `.png`.
+- The Ninja Path opens at the level of the ninja, and after a replay at that belt. On a large screen it stopped 14 levels
+  too high. This is part of `--name-editor`.
+- The tips of the loading screen fit on tall screens. Their ends were outside the screen. This is part of
+  `--name-editor`.
+
 ## [1.3.0] - 01:44 CET 22-12-2026
 
 ### Added
@@ -55,7 +83,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--debuggable` lets `adb backup` copy the save.
 - POSIX `install` script.
 
-[1.3.0]: https://github.com/MattFor/clumsy-ninja-patch/releases/tag/v1.3.0
-[1.2.0]: https://github.com/MattFor/clumsy-ninja-patch/releases/tag/v1.2.0
-[1.1.0]: https://github.com/MattFor/clumsy-ninja-patch/releases/tag/v1.1.0
-[1.0.0]: https://github.com/MattFor/clumsy-ninja-patch/releases/tag/v1.0.0
+[1.3.0]: https://github.com/MattFor/clumsy-ninja/releases/tag/v1.3.0
+[1.2.0]: https://github.com/MattFor/clumsy-ninja/releases/tag/v1.2.0
+[1.1.0]: https://github.com/MattFor/clumsy-ninja/releases/tag/v1.1.0
+[1.0.0]: https://github.com/MattFor/clumsy-ninja/releases/tag/v1.0.0

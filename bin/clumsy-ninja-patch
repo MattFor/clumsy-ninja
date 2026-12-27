@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """clumsy-ninja-patch: fix the touch offset of Clumsy Ninja 1.33.5 for Android, lift its 30 fps limit, make its store
-free, back up its save, and let you name the ninja.
+free, back up its save, and add an editor for the ninja's name.
 
-Works on your own copy of the game: pull it from the phone, patch it, install the result.
+To use it, pull the game from the phone, patch it and install the result.
 Every patched copy gets the touch fixes: the game window covers the display cutout, and the camera follows a finger
 without steps. It also comes back from the home screen without a loading screen after a break of less than 30 minutes,
 and starts in about 3 seconds instead of up to a minute. The screen stays on while the game is open. The game no longer
-asks for a storage permission. Hold the icon of the game to back up or restore the save. The settings page shows the
-version of this tool.
+asks for a storage permission. No window about packs, sales or a rating opens by itself. The game's reminders arrive
+again. A saved photo has the right file type and only one entry in the gallery. Hold the icon of the game to back up or
+restore the save. The settings page shows the version of this tool.
 """
 
 import argparse
@@ -86,6 +87,53 @@ DRAIN = (0x1832D78, bytes.fromhex("e003132a"), bytes.fromhex("e0031f2a"))
 # NmgNativeActivity::ProcessActivityEvent: a new window gets FLAG_KEEP_SCREEN_ON when NmgDevice::GetIdleTimerDisabled
 # says so, but nothing in the game ever turns that on. `tbz w0, #0` becomes `nop`: every window gets the flag.
 SCREEN_ON = (0x1832710, bytes.fromhex("801a0036"), bytes.fromhex("1f2003d5"))
+# The menus slide, fade and follow a finger in enterFrame scripts, which Scaleform runs only at the 30 frames per second
+# of the UI files. Between two of these frames it calls AdvanceFrame with nextFrame = false, for few objects. SMOOTH_LISTS:
+# `tbz` becomes `nop` in MovieImpl::AdvanceFrame, so that every object gets the call. SMOOTH_HOOK: AvmSprite::AdvanceFrame
+# then goes on to send the event, with w21 as for a clip with loaded frames. The scripts of the tweens read the clock, so
+# they take as long as before. The timelines and the scripts on them stay at 30.
+SMOOTH_LISTS = (
+	(0xF109B8, bytes.fromhex("54010036"), bytes.fromhex("1f2003d5")),
+	(0xF10B54, bytes.fromhex("e8002036"), bytes.fromhex("1f2003d5")),
+)
+SMOOTH_HOOK = (0xC67370, bytes.fromhex("61040036"), bytes.fromhex("a47bf317"))
+SMOOTH_CAVE = (0x946200, bytes(16), bytes.fromhex("61000037350080526e840c145a840c14"))
+# Movements that are drawn into the timelines still advance 30 times per second. src/smooth.c shows them at each frame of
+# the game. It was built with
+#   clang --target=aarch64-linux-android26 -Os -ffreestanding -fno-builtin -fno-pic -fno-stack-protector \
+#     -mno-outline-atomics -fno-asynchronous-unwind-tables -c src/smooth.c -o smooth.o
+#   ld.lld -static -T src/smooth.ld -e smooth_move smooth.o -o smooth.elf
+#   llvm-objcopy -O binary -j .text smooth.elf smooth.bin
+# DRAWN_PLACE is the free space between QuestManager::CollectTermReward and StartNewTerm. DRAWN_MEMORY gives the last
+# segment of the library (p_memsz in its program header) 64 KB more, for the variables. The hooks are the call of
+# DisplayList::MoveDisplayObject, and the starts of MovieImpl::AdvanceFrame, Capture and ~MovieImpl.
+DRAWN_PLACE = 0x946210
+DRAWN_MEMORY = (0xA0, struct.pack("<Q", 0x2CF930), struct.pack("<Q", 0x2DF930))
+DRAWN_HOOKS = (
+	(0xECE0E0, bytes.fromhex("eff9ff97"), bytes.fromhex("52e0e997")),
+	(0xF108E8, bytes.fromhex("ffc301d1"), bytes.fromhex("28d7e817")),
+	(0xF0FB4C, bytes.fromhex("ff0305d1"), bytes.fromhex("e6dae817")),
+	(0xF0C9C0, bytes.fromhex("fa67bba9"), bytes.fromhex("dfe7e817")),
+)
+DRAWN_CODE = (
+	"eNp1VV1MU2cYfs85tJwCDrHYUtzaHnRKG6NzaxyNED9OlYmbNiFNmJuxFrLQaqZzusWtiyvgknrnId288ELUm54mTWbClnW2E2EqyVgykLmbLStolhJ2"
+	"QyjYUyhn71dYxv4umpOevj/P9/x8VYeZsS9txmqV04wd2mqsznfdljMmY3UheFvOdzHyB8PweYEDqf5Bs7LQzsnzHBPLukvkLMfGFjiI5bysXF8OA+ex"
+	"rrbXlfCq7JloGXii5uaEvwwcVw6TRJozxCY5o/2nKkNkREsUC/AzPTrwjLBE0f3+0UN9IJDT62DAv4MkLIzx5HUePGlOH7sJECE8OHh9qM02DD/YGK3U"
+	"vi161Y999Hd+HVHybSABs/dRhrPEwO9PkpP1Sb4KJEs3zHaranFOvo2RclsNkf+vofg2xqa46pjXZIjQnou4O70OHH/uyo6DRPet3RU68e9d8+OM9Mua"
+	"Xf3/qMlAqG8a95QJUHVQQ/q8OpjtB/BYmWNJgSEpsArmuwx4eA3csmHf8LLqsQNUr8WYde+TF9pdcs4rokbNciF4L7rLZKj2owY6gMu85ErwLDjKT0Xb"
+	"yvA7u3672cdsM1vfbk25Aq2pANbZfM9I9k9IzsvoZ3wVgplUWM24c9aHGEtwH4+9tJ7Bvqk6knoskpQ4cfMCQXyjiHfqRXzX9te7Qxrw4JntGRGcPBNq"
+	"62ePJa+3kCQ9TzcUz1OczeLsegi1ZVrASbnQIQ825GHvKg892NfLkhSxbjbfXem7FdmwwgOdRZAb6sVAGUmUod/Ug+CcqwO5XgNVrfhBzyV0vVzivzga"
+	"5LxF7Sj/I8C/LCDndci5MHHjgtVqNVfkVbpPorxbTDA7iTsp1u9U1chvIYofYIB/YeWZxrPSeTwQ5dJ2uGwTdhX9YWF0M8epnthX/J0QJbqsfsFbRaeF"
+	"2fRu2nittoij8rklnljN85WgvId6ZN2sPMcx9ixmqrAIcmEzSMjb7jRirUAvDtxnFGi2mun3SU5v36CqV7JuUb6D7wuLRJ6vJEqm1LVEZxeCX8tZt0Y+"
+	"t5rdcI8rsdBeItM9i+Wg5LtY5IWT7/RxibAGHE7MlpPTSnO4+ynys4Bnq8HMfYj1b3Q+Iy1ypliglCh70SshFjyquHsG8DnNGew+jsQtVu5H21tfXRUY"
+	"iPs4Md5R2RwXGDZet46Jd/S64ideJYpv02CTvRWUum4uLphCTY+0UMWjF6J9rsRxDu8B1I4E63MyYtL7aiIU81MtSMFOVlJZfqYDOf0VdaDYPuuh+u5H"
+	"fffJi+VEyXldqLGIGt8vaqz2smPwjphizokp9gnsXGjn5ffxLFAjmJn1O8xLpzXyzzg/69bJ9MyFYIlc4Bgp36VFXkrlyUpIUK8Jo5gJ9AV5TTCnS0NN"
+	"R8vB0YBc1TzUSpQnE/bUIk978F0Q+cueqr36aR2Rr6EnLciVoKP32MbYGdRqEO+xsEicBzCX0eKdsjG29j7RrckAnPcnmaC/mJ3VDEgWYcWPNvQVzdA0"
+	"8hBuIc5LmLcwAw46787zhsh08d4JJIWTgWJ/Bv22RXc0Tz3djPm7hBjCmD0b4giJdxu7xeHGyV6QesShxl7x20Y6R5joP/ykdLCJ4uycuHGYryKKdf1F"
+	"dwd+0uVMnGKmu0cYOuMezniwOuM+zhj52wzav7ZXazNEKPc0V2HkiWpcgxo7izo/O/N4XvVMVtL/DH3szWX1ygjWHuDAkcVzvYQ8nx0vlfxTRxoyuNs/"
+	"dKSBx+fxoddzPpYZo1mkWCk+WjMCWDN+pCEMKzWYm9hv9fgfhDMjuPfjKVPD2Q5Wuob+6iyonqy7FT11AD3wCvqpRV46vR89tU9GP0krufpGnsP80ExR"
+	"32xFXemdS7HOoQ8tEpcoBIeiO5dVI4T27P9+dLTpD5G005I="
+)
 # A new game asks for the storage permission until it gets it, and Android 13 and later never grant it. The game's own
 # folders need none, and from Android 11 on a new picture in the gallery needs none. NmgPermissions keeps a table: the
 # number of each permission's name and the API level that added it. Below that level it takes the permission as granted.
@@ -122,41 +170,104 @@ NAME_CAVE = (
 		"080100b4080d40f9c80000b4080140f9880000b4085146f9480000b430b90214c0035fd6"
 	),
 )
+# The game asks the system for its version code to name its data file, main.13300053.….obb. A patched copy has a higher
+# code, so that Android takes it as an update. Keep the old answer: `mov w0, #0xf155; movk w0, #0xca, lsl #16`.
+VERSION_READ = (0x183D6D4, bytes.fromhex("e0230091b25ebc97"), bytes.fromhex("a02a9e524019a072"))
+# The same in the library for 32-bit phones, `movw r0, #0xf155; movt r0, #0xca`: the one change that it needs. Without
+# it, such a phone does not find the data file.
+LIB_32 = "lib/armeabi-v7a/libClumsyNinja.so"
+VERSION_READ_32 = (0x143EEE4, bytes.fromhex("0368284634f5d6c6"), bytes.fromhex("4ff25510c0f2ca00"))
+# NmgCamera::SaveImageToCameraRoll copies a JPEG into the gallery and names it "%s/%s_%s.png". Android then calls it a
+# PNG, and an app that trusts the name shows a damaged picture. Name it .jpg.
+PHOTO = (0x1A2910F, b"%s/%s_%s.png", b"%s/%s_%s.jpg")
+# NmgCamera.SaveImageToCameraRoll in the Java code then adds the copy to the list of pictures by its path. Android 10 and
+# later drop the path, so the list gets an entry without a file, a damaged picture, and not the photo. Let Android scan
+# the file: `NmgNotification.RemoveLocalNotificationFromScheduledList(activity, path); return true`. NmgNotification.java
+# tells why the method has that name.
+PHOTO_ENTRY = (0x3E8D6E, bytes.fromhex("2201611d702004c37100"), bytes.fromhex("7120f1d3760012160f06"))
+# UIInvasivePopUpBaseCriteria decides if a window about packs, sales or a sign-in opens by itself. Take the branch to
+# its "no" every time. The store and the windows that answer a tap do not ask this class.
+NO_ADVERTS = (0xA0B778, bytes.fromhex("40040036"), bytes.fromhex("22000014"))
+# RateTheApp::HandleGameEvent opens "Rate this game" after some level-ups: return at once
+NO_RATING = (0x9F35A0, bytes.fromhex("fd7bbfa9"), bytes.fromhex("c0035fd6"))
+# A tap on a belt of the Ninja Path plays its ceremony again. RewardManager::DoLevelUp gives the rewards first and then
+# puts three events in a queue: smoke, scene, belt screen. REPLAY_START puts in only these three. The last one loses its
+# "drop me when the queue has my name" mark, because an open belt screen leaves such an event in the queue. The code
+# takes the place of ScreenBeltProgress::SFButtonPressed, which knew only the dead sharing buttons, and says no to a
+# level that is not reached and to a second tap. It keeps the level of the belt in four unused bytes after
+# ScreenBeltProgress::s_active.
+REPLAY_START = (
+	0xA14580,
+	bytes.fromhex(
+		"ff8301d1f44f04a9fd7b05a9fd43019154d03bd5881640f9f30301aae9030032e0031e32e1030032a28300d1a8831ef8e92300399326f597"
+		"e01700f91f000039e81740f9a9035ef8ea070032e02300910801098b0a050039a8035ef8ff270039ff0b00f9ffa301a9611240f92d4af597"
+		"e01740f9498000b029a908911f0009eb80070054080040391f99017141010054290500910a040091cb0c80526b1d00124b0600344b154038"
+		"2c1540387f010c6b60ffff54498000b029e108911f0009eb00070054"
+	),
+	bytes.fromhex(
+		"fd7bbea9f30b00f9fd030091282840b948050034281040f9091940b9ea11805229010a0a0b2140b92a0d00515f050071a90000543f150071"
+		"01040054001140fd0b00781e7f0500718b03005428ae0090087d46f9080140f9080d40f9080140b97f01086bac020054b3b30090680647b9"
+		"480200356b0607b9280040f949008052091900b929008052098100396dfaf5979c9ef597887d00b0008549bddd36f597989ef5971b0cf697"
+		"0810423908791e1208100239939ef597f30b40f9fd7bc2a8c0035fd6"
+	),
+)
+# While that level is set, REPLAY_CAVE changes five instructions of the ceremony: no level-up message to the rest of the
+# game, no belt for the inventory, no picture for sharing, the belt of the replayed level, and the belt screen without
+# the animation of a new level. The fifth one clears the level, and so does the sixth, at each real level-up.
+REPLAY_HOOKS = (
+	(0x94F714, bytes.fromhex("6b5ff897"), bytes.fromhex("0b6c0094")),
+	(0x94FFE0, bytes.fromhex("dcddf897"), bytes.fromhex("dd690094")),
+	(0x94FBD4, bytes.fromhex("bb4df897"), bytes.fromhex("e56a0094")),
+	(0x94FC50, bytes.fromhex("130140b9"), bytes.fromhex("cb6a0094")),
+	(0xA149A8, bytes.fromhex("ea030032"), bytes.fromhex("7a57fd97")),
+	(0x94C0D4, bytes.fromhex("0ff3f897"), bytes.fromhex("b5790094")),
+)
+REPLAY_CAVE = (
+	0x96A740,
+	bytes(116),
+	bytes.fromhex(
+		"e9b800d0290547b9490000355df3f717c0035fd6e9b800d0290547b949000035fc73f817c0035fd6e9b800d0290547b949000035d3e2f717"
+		"c0035fd6f3b800d0730647b953000035130140b9c0035fd6eab800d04c0547b95f0507b99f010071ea179f1ac0035fd6e9b800d03f0507b9"
+		"5879f817"
+	),
+)
 # The settings page shows the version of the game in a text field. ScreenSettings::SFGetData copies the version of the
 # app for it: `ldr x21, [x24, #0x10]` (the length) and `ldr x10, [x24, #0x20]` (the text) now give EDITION.
-KO_FI = "ko-fi.com/mattfor"
-EDITION = f"1.33.5\nMattFor Edition v{VERSION}\nSupport MattFor's ports: {KO_FI}".encode()
-EDITION_LINK = (0x96A580, bytes(64), f"https://{KO_FI}".encode().ljust(64, b"\0"))
-EDITION_TEXT = (0x96A5C0, bytes(128), EDITION.ljust(128, b"\0"))
+EDITION = f"1.33.5\nMattFor Edition v{VERSION}".encode()
+EDITION_LINK = (0x96A680, bytes(64), b"https://ko-fi.com/mattfor".ljust(64, b"\0"))
+EDITION_TEXT = (0x96A6C0, bytes(128), EDITION.ljust(128, b"\0"))
 MOV_W21 = 0x52800015 | len(EDITION) << 5
 EDITION_SIZE = (0xA37E00, bytes.fromhex("150b40f9"), struct.pack("<I", MOV_W21))
-EDITION_READ = (0xA37E2C, bytes.fromhex("0a1340f9"), bytes.fromhex("aa3c9910"))  # adr x10, EDITION_TEXT
-# The field has room for one line and nothing on the page opens a link. The last `bl NmgScaleformMovie::RegisterFunction`
+EDITION_READ = (0xA37E2C, bytes.fromhex("0a1340f9"), bytes.fromhex("aa449910"))  # adr x10, EDITION_TEXT
+# The field has room for one line and the page has no button for a link. The last `bl NmgScaleformMovie::RegisterFunction`
 # of ScreenSettings::RegisterFunctions becomes `bl EDITION_CAVE`. The cave, after NAME_CAVE, makes that call and then
 # changes mc_zendesk, the lower part of the page, through its Scaleform value. A clip that is not there is left out:
-#   zone.duplicateMovieClip("mc_support", 1)    a second copy of a clear tap area
+#   mc_option_legal.duplicateMovieClip("mc_support", 1)    a copy of a button of the page
 #   txt_internal._y = 165; txt_buildver._y = 198; txt_buildver.autoSize = true
-#   mc_support._y = 294; mc_support._xscale = 180; mc_support._yscale = 100
+#   mc_support._x = 0; mc_support._y = 304; mc_support.mc_title.txt_title = "Support MattFor's\nports on Ko-fi"
 #   mc_support.onRelease = a function that gives EDITION_LINK to NmgDevice::LaunchURL, as the privacy link does
 EDITION_HOOK = (0xA37C10, bytes.fromhex("84b4f497"), bytes.fromhex("98c9fc97"))
 EDITION_CAVE = (
 	0x96A270,
-	bytes(760),
+	bytes(952),
 	bytes.fromhex(
-		"fd7bbea9f45701a9fd030091ff0303d1e8eaf7976082009181130010e203009146000094e003009141130070e2c300914200009440020034"
-		"09130010ca008052e08301915b00009400106e1e0900669eaa008052e043029156000094e0c300914b000094e2031faac3110070e4830191"
-		"45008052081d40f900013fd6e0c3009151000094340d0010d50080528102407988fbff100101018be0030091e2c3009126000094c0010034"
-		"8a0640b9890640f9e08301913f000094e0c3009134000094e403062a82064079c3f9ff106200028be3830191081940f900013fd6e0c30091"
-		"3900009494420091b506007101fdff54e0030091210d0010e2c300910f000094c0000034600240f9e1c30091020f0010a3060010cb51f897"
-		"e0c300912a000094e003009128000094bf030091f45741a9fd7bc2a8c0035fd6e0e7076f4000803d5f7c01a95f7c02a908604039c8013036"
-		"fd7bbea9e20b00f9e30302aae20301aa0b000094e403062a081540f900013fd6e20b40f9fd7bc2a84860403900190653c0035fd6e0031f2a"
-		"c0035fd606604039e7118052c600070adf280071e6179f1a011040f9000840f9080040f9c0035fd6e0e7076f0000803d1f2801a9097c02a9"
-		"c0035fd608604039e8fd3736e10300aa221040f9200840f9080040f9080d40f900011fd6ff0301d1fd7b03a9fdc3009101090010e0030091"
-		"628ef897e0030091a822f897e01340f9800000b4e807c0394800f837bf1ef897fd7b43a9ff030191c0035fd61f2003d5b602d00205000000"
-		"0000000000a06440c302d002050000000000000000c06840c302e3020200000001000000000000009802d002050000000000000000607240"
-		"9802d3020500000000000000008066409802db020500000000000000000059406d635f7a656e6465736b007a6f6e65006d635f737570706f"
-		"7274006475706c69636174654d6f766965436c6970007478745f696e7465726e616c007478745f6275696c64766572005f79005f78736361"
-		"6c65005f797363616c65006175746f53697a65006f6e52656c65617365000000"
+		"fd7bbda9f45701a9f65f02a9fd030091ff8304d1e7eaf79760820091a1170010e203009160000094e003009161170070e2c300915c000094"
+		"4002003469170070ca008052e08301917500009400106e1e0900669eaa008052e043029170000094e0c3009165000094e2031faa83160070"
+		"e483019145008052081d40f900013fd6e0c300916b00009454100010b5008052f603009125000094e003009161140070e203039140000094"
+		"e003039141140050e2c303913c000094a00000343411001075008052f6c3039118000094e0c3039158000094e003039156000094e0030091"
+		"41120070e2c300912f000094c0000034600240f9e1c3009182140050a30a0010d051f897e0c300914a000094e003009148000094bf030091"
+		"f45741a9f65f42a9fd7bc3a8c0035fd6f7031eaa8102407988f6ff100101018be00316aae2c3009119000094400200348a0640b9890640f9"
+		"5f1900716100005448f5ff100901098be08301912e000094e0c3009123000094e403062a8206407943f4ff106200028be3830191081940f9"
+		"00013fd6e0c300912800009494420091b506007181fcff54e0025fd6e0e7076f4000803d5f7c01a95f7c02a908604039c8013036fd7bbea9"
+		"e20b00f9e30302aae20301aa0b000094e403062a081540f900013fd6e20b40f9fd7bc2a84860403900190653c0035fd6e0031f2ac0035fd6"
+		"06604039e7118052c600070adf280071e6179f1a011040f9000840f9080040f9c0035fd6e0e7076f0000803d1f2801a9097c02a9c0035fd6"
+		"08604039e8fd3736e10300aa221040f9200840f9080040f9080d40f900011fd6ff0301d1fd7b03a9fdc30091a10d0010e0030091478ef897"
+		"e00300918d22f897e01340f9800000b4e807c0394800f837a41ef897fd7b43a9ff030191c0035fd652037903050000000000000000a06440"
+		"5f037903050000000000000000c068405f037c030200000001000000000000002b0376030500000000000000000000002b03790305000000"
+		"00000000000073406c037903050000000000000000003fc06c037c030200000001000000000000006c038503060000009403000000000000"
+		"6d635f7a656e6465736b006d635f6f7074696f6e5f6c6567616c006d635f737570706f7274006d635f7469746c65006475706c6963617465"
+		"4d6f766965436c6970007478745f696e7465726e616c007478745f6275696c64766572007478745f7469746c65005f78005f79006175746f"
+		"53697a650074657874006f6e52656c6561736500537570706f7274204d617474466f7227730a706f727473206f6e204b6f2d666900000000"
 	),
 )
 FPS = {
@@ -250,6 +361,81 @@ SAVE_KIT = (
 			(CHANGES, (0x11, 0x40003FF4)),  # all but mcc, mnc, touchscreen and colorMode
 		),
 	),
+)
+# Android 13 and later show no notification without this permission, and the game asks for it at a start or after "yes"
+# to its own question. An update of the game ends its alarms, so the receiver also plans them again after that.
+TWINS = (
+	("android.permission.INTERNET", "android.permission.POST_NOTIFICATIONS"),
+	("android.intent.action.BOOT_COMPLETED", "android.intent.action.MY_PACKAGE_REPLACED"),
+)
+# android:versionCode of the game, and one that goes up with each release of this tool
+VERSION_CODE = tuple(
+	struct.pack("<HBBI", 8, 0, 0x10, 13300053 + more)
+	for more in (0, sum(int(n) * step for n, step in zip(VERSION.split("."), (10000, 100, 1), strict=True)))
+)
+# The first dex file, with classes that take the place of the game's, built from src/org/naturalmotion/NmgSystem/*.java.
+# The head of NmgNotification.java has the commands.
+NOTIFICATION_DEX = (
+	"eNqtWnt4XMV1P/fuW1pJq7e0lqWrtWzJlvXyU7KEsayHLXstCa0sgp3YXO1eSWuv7j4lZAjEJBSbYFo7aQsJlDgJNJTQhqROgEITyqOhMWmA0H40SRP4"
+	"SEm+JF/K19B+/JGG/ubcWWll2eTxVfp+95w5c+bMzJkzZ2Z3b8RYyGvf3En3nLn39uFb/J+/dXfi394avePh5922l7/o9Oz2rSdKENHCxJYSkn+7mohe"
+	"JUu+CXjaRrQP9LSdKE8ouInmQUZBHaLshW4N0XnQmiqiWqAeaACagWHgA8D1QAQ4BqSBTwFPAq8D7wBqNewB5cAGoAXoALYDfcAgsA84AFwDHASuA44A"
+	"BnAMMIHbgc8BF4H/BIr9sAWMAmngLPBV4CXgZ0DFKqJuQAduB74A/AQowpwCwE5gDEgCdwL3A18GXgC+B/wSsK8mqgI2A3uAI8A8cCfwWeArwLPAm8Bv"
+	"gPJa6AB3AT8E2uqIpoBjwE3AOeBLwOPAK8C/Ay6NyAdsAg4A08CHgTPAfcAF4AngKeAZ4CLwHeBV4HvAj4D/AH4B/BfwLvAe4KyHXaAcqAJqgHpgG7AT"
+	"6AOCQAg4ATwAXAS+C/wAeBP4OfA/QH6AqBRoBXqB/cAwMA58EIgAUcAETgC3A58GHgIeA14Bvg/8EvgNULEGcQTsAAaAg0AYmANuBG4D7gI+CdwN3A88"
+	"AnwN+DHw34C9AWsJVAG1QDOwDRgBrgUMIAHcBHwUuBM4B9wHPAg8DFwAngG+DfwL8CPgV8C7gGstUQFQCQSATmAPcB0QBW4EPgbcBdwLPAhcBF4GXgN+"
+	"CCjrsI2ACmA1sA5YDxRhe4mNWQFgqQguJriFMC1C14SmBDVqBLBtCduZNgDNwEagBWgF2oB2oEPu6c3AFmArsA3YDnQCO4BuoAe4CtgJXC1yAtAL7Ab6"
+	"gH5gANgDDJGVH/YDQeAAMAxcD8SBFFAKKMA9FUv8efBlkn8oh79QYc1XlfmoUvJCH9uSc87T4LG1yQm8IOWCfymHfy2HF/p1kn8dfJWVxvgP25HygZ9C"
+	"Xiv5d6T9whz7gv91Dn9e6gveXmnZLJI2ayXvrbT0fXLuNZIvk/rFUr9KrnOWL5X8Krn22bkjXVGNbFuboyP4BinXpLxa8mL8fslvlOPR5Hiy/JYcebav"
+	"eslXyRjL9tUo29ZKXsyxVsZeT6W17m1SX5d8P+STkh8FH5b89eAjkp8BPyX5BHhT8gs5+idzeLG+WV6MJ9v2dI4dsY7Tkj8L+Yzk7wN/TPIPgZ+V/IWc"
+	"ti+Aj0n+pZx+G3L40zljEL4yJP+DnLY/BR/Njgf88ax/qpbaequW/FBWZe2bdunDhOTFHLO8WK8sL/pNSt6eIz9bIeJLob/gPaTQtZwbbHSaqUZ3cJ7Q"
+	"6CjnCo3lLZK2gnokDUkq9Gyw8xGmffR3THvoKaZ76J9E/8gwNzPdQE/zXl3Pe86B5028/7Zw2YlLw4eZ5tM/MPXQM0zz6FlJn2Pqom8yddMLoB5kItE+"
+	"D3ZvYdpOtzLdSV/kvVtAd0p6F19NrP4L4IEzTKvoHNNa+gTTavpTphX0Z0xX06d4T1/N7Qqh93Gma+hupnvoXqYl9FWmxfQNpj56nmkR/SPv/X46ybSM"
+	"vsZ7vpT+iGkj3cP7fhU9yHu+mP6E97tKf8y0jj4JWo5M/HXe+2vodqZ++hKHjI1uk/QVzl0afYf3vzVPjQbpFNMAvcx72JLXI5tbtIFuZFrL7QJYqY/y"
+	"OWLprUWGd/J+76f7mNbQF3ifD1KG6Vr6rCw/znSInuC9b9lfj5U+y3QN/TnTPfRpWf4bpk10ganV/wZElpPpenqS43E95/dmOZ5mRGYe01bOy83YIV4p"
+	"L5TnnI/pAOdSIS9n2kt7JR1nuoUmmDbTB5hupeuYbpO0kw4xbaEPMr2KPiTpEdn/55h20yO8X6z5boQfXuR9Y5VbZLlVjr8Vnk4z9dMc00K+O7diPDcz"
+	"3cRx3Ar/3M90L31e0geYbqa/ZrqVviz1v8J0Hf0t0y76e2nvW0y3S1pOF+VdoNhn5WeRqwpkTvm1TOjN8szNniXXiHMRFwkfEvubjdYdItv+bE77eKNF"
+	"W65Qf1LWt0r7XikfE7EJ++dQ/1ajyBs2rn+43DqPEz5xMzmsqHRYtcFXolac/Y/K+nFNpfF6GyW1o1h3Ua9y/YVy4nw17nNQnaqhPoY9kKcWqcQaitRx"
+	"5vThuGx7p2w/+1vbO9HeiToRr0+UW/eIAGRJ3xR2lVdJ+qZR51VrbK2UCK0m326/cj+Z7fXkc3gdaOAtUZK7yqnM4bUX263cahN3FTlXP41SiWK2ryJV"
+	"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"
 )
 # classes3.dex with the save kit, built from src/port/saves/*.java and compressed with zlib:
 #   javac --release 11 -cp "$ANDROID_HOME/platforms/android-36/android.jar" -d out src/port/saves/*.java
@@ -442,7 +628,7 @@ def die(msg):
 
 def patch_bytes(data, offset, old, new):
 	if data[offset : offset + len(old)] != old:
-		die(f"unexpected bytes at {offset:#x}: not the library this tool knows")
+		die(f"unexpected bytes at {offset:#x}: not the game this tool knows")
 	data[offset : offset + len(old)] = new
 
 
@@ -450,14 +636,10 @@ def patch_lib(lib, fps, free_store=False, name_editor=False):
 	if hashlib.sha256(lib).hexdigest() != LIB_SHA256:
 		die(f"{LIB} is not the 1.33.5 build this tool knows (or is patched already)")
 	data = bytearray(lib)
-	patch_bytes(data, *DRAG)
-	patch_bytes(data, *RESUME_HOOK)
-	patch_bytes(data, *RESUME_CAVE)
-	patch_bytes(data, *WAKE_HOOK)
-	patch_bytes(data, *WAKE_CAVE)
-	patch_bytes(data, *DRAIN)
-	patch_bytes(data, *SCREEN_ON)
-	patch_bytes(data, *STORAGE)
+	for patch in (DRAG, RESUME_HOOK, RESUME_CAVE, WAKE_HOOK, WAKE_CAVE, DRAIN, SCREEN_ON, STORAGE, VERSION_READ, PHOTO):
+		patch_bytes(data, *patch)
+	for patch in (NO_ADVERTS, NO_RATING, REPLAY_START, *REPLAY_HOOKS, REPLAY_CAVE):
+		patch_bytes(data, *patch)
 	for patch in (EDITION_LINK, EDITION_TEXT, EDITION_SIZE, EDITION_READ, EDITION_HOOK, EDITION_CAVE):
 		patch_bytes(data, *patch)
 	if fps:
@@ -472,6 +654,19 @@ def patch_lib(lib, fps, free_store=False, name_editor=False):
 	if name_editor:
 		for patch in (SEARCH_FIRST, SEARCH_OBB, SEARCH_APK, NAME_HOOK, NAME_CAVE, TYPED_HOOK, TYPED_CAVE):
 			patch_bytes(data, *patch)
+		# part of this option because one script, in a changed screen, has to count time in place of frames
+		for patch in (*SMOOTH_LISTS, SMOOTH_HOOK, SMOOTH_CAVE, DRAWN_MEMORY, *DRAWN_HOOKS):
+			patch_bytes(data, *patch)
+		code = zlib.decompress(base64.b64decode(DRAWN_CODE))
+		patch_bytes(data, DRAWN_PLACE, bytes(len(code)), code)
+	return bytes(data)
+
+
+def patch_dex(dex):
+	data = bytearray(dex)
+	patch_bytes(data, *PHOTO_ENTRY)
+	data[12:32] = hashlib.sha1(data[32:]).digest()
+	data[8:12] = struct.pack("<I", zlib.adler32(data[12:]))
 	return bytes(data)
 
 
@@ -521,11 +716,12 @@ def patch_config_changes(axml):
 	return axml.replace(old, new)
 
 
-def patch_min_sdk(axml):
-	old, new = MIN_SDK
-	if axml.count(old) != 1:
-		die("the manifest does not have the minSdkVersion this tool knows")
-	return axml.replace(old, new)
+def patch_versions(axml):
+	for name, (old, new) in (("minSdkVersion", MIN_SDK), ("versionCode", VERSION_CODE)):
+		if axml.count(old) != 1:
+			die(f"the manifest does not have the {name} this tool knows")
+		axml = axml.replace(old, new)
+	return axml
 
 
 def read_strings(axml):
@@ -539,6 +735,35 @@ def read_strings(axml):
 		length = struct.unpack_from("<H", texts, at)[0]
 		strings.append(texts[at + 2 : at + 2 + 2 * length].decode("utf-16-le"))
 	return flags, 8 + size, offsets, texts, strings
+
+
+def string_pool(flags, offsets, texts, new):
+	"""The string pool with new strings at its end, so the indexes in use stay valid."""
+	for text in new:
+		offsets.append(len(texts))
+		texts += struct.pack("<H", len(text)) + text.encode("utf-16-le") + b"\0\0"
+	texts += bytes(-len(texts) % 4)
+	start = 28 + 4 * len(offsets)
+	out = struct.pack("<HHIIIIII", 1, 28, start + len(texts), len(offsets), 0, flags, start, 0)
+	return out + struct.pack(f"<{len(offsets)}I", *offsets) + texts
+
+
+def add_twin(axml, old, new):
+	"""Put a copy of the element whose only attribute is the text `old` after it, with the text `new`."""
+	flags, end, offsets, texts, strings = read_strings(axml)
+	out, at, found = b"", end, 0
+	while at < len(axml):
+		kind, _, size = struct.unpack_from("<HHI", axml, at)
+		out += axml[at : at + size]
+		if kind == 0x0102 and size == 56 and strings[struct.unpack_from("<I", axml, at + 52)[0]] == old:
+			text, close = struct.pack("<I", len(strings)), axml[at + size : at + size + 24]
+			out += close + axml[at : at + 44] + text + axml[at + 48 : at + 52] + text  # its end comes from the original
+			found += 1
+		at += size
+	if found != 1:
+		die(f"the manifest does not name {old} once")
+	out = string_pool(flags, offsets, texts, [new]) + out
+	return struct.pack("<HHI", 3, 8, 8 + len(out)) + out
 
 
 def remove_storage_access(axml):
@@ -571,8 +796,8 @@ def remove_storage_access(axml):
 def add_save_kit(axml):
 	"""Put the parts of the save kit at the end of <application>.
 
-	New strings go to the end of the string pool, so the indexes in use stay valid. The resource map gives each
-	attribute name its id by the same index; zeros fill it up to the new names.
+	The resource map gives each attribute name its id by the index of the name in the string pool; zeros fill it up to
+	the new names.
 	"""
 	flags, end, offsets, texts, strings = read_strings(axml)
 	count = len(strings)
@@ -606,13 +831,7 @@ def add_save_kit(axml):
 	application = index("application")
 	while struct.unpack_from("<H", axml, at)[0] != 0x0103 or struct.unpack_from("<I", axml, at + 20)[0] != application:
 		at += struct.unpack_from("<I", axml, at + 4)[0]
-	for text in strings[count:]:
-		offsets.append(len(texts))
-		texts += struct.pack("<H", len(text)) + text.encode("utf-16-le") + b"\0\0"
-	texts += bytes(-len(texts) % 4)
-	start = 28 + 4 * len(offsets)
-	out = struct.pack("<HHIIIIII", 1, 28, start + len(texts), len(offsets), 0, flags, start, 0)
-	out += struct.pack(f"<{len(offsets)}I", *offsets) + texts
+	out = string_pool(flags, offsets, texts, strings[count:])
 	out += struct.pack(f"<HHI{len(ids)}I", 0x0180, 8, 8 + 4 * len(ids), *ids) + axml[after:at] + parts + axml[at:]
 	return struct.pack("<HHI", 3, 8, 8 + len(out)) + out
 
@@ -620,7 +839,8 @@ def add_save_kit(axml):
 # The screens are Flash movies with ActionScript 2 bytecode. The names below are its instructions.
 GET, SET, LOCAL, MEMBER, SET_MEMBER = b"\x1c", b"\x1d", b"\x3c", b"\x4e", b"\x4f"
 CALL, CALL_METHOD, NEW, NEW_OBJECT, POP = b"\x3d", b"\x52", b"\x40", b"\x43", b"\x17"
-NOT, EQUALS, GREATER, DIVIDE = b"\x12", b"\x49", b"\x67", b"\x0d"
+NOT, EQUALS, GREATER = b"\x12", b"\x49", b"\x67"
+SUBTRACT, MULTIPLY, DIVIDE, TIMER = b"\x0b", b"\x0c", b"\x0d", b"\x34"
 FUNCTION, FUNCTION2, JUMP, IF = 0x9B, 0x8E, 0x99, 0x9D
 
 
@@ -661,11 +881,233 @@ def fade(clip, alpha, ease):
 
 GET_NAME = push("ninjaName", 0) + read("_root") + push("GetName") + CALL_METHOD
 BELT_NAME = read("playerPanel", "mc_content", "txt_name")
+# belt = menuData.belts[number at the end of the name of the clip, "mc_belt12"]; a level without a belt has no pBelt0
+REPLAY = (
+	push("belt")
+	+ read("menuData", "belts")
+	+ push(7, 1)
+	+ read("thisMenuItem", "_name")
+	+ push("substr")
+	+ CALL_METHOD
+	+ MEMBER
+	+ LOCAL
+	+ unless(
+		read("belt", "pBelt0") + NOT,
+		unless(
+			read("belt", "pLevel") + push(1) + read("codeobj") + push("ButtonPressed") + CALL_METHOD + NOT,
+			read("_root")
+			+ push("replayLevel")
+			+ read("belt", "pLevel")
+			+ SET_MEMBER
+			+ push("PrimaryButton", 1, "PlaySound")
+			+ CALL
+			+ POP
+			+ push(0, "MenuClose")
+			+ CALL
+			+ POP,
+		),
+	)
+)
+# The path scrolls to the row of the player with `Stage.height / screenScale`, but the game sets that scale after it: on
+# a screen with a scale of 2, the path stops 14 levels too high. ResizeStage sets the scale. After a replay, the path
+# comes back to the belt of the tap: the screen loads again, so its level is in _root. The rows count from the top.
+PATH_POSITION = (
+	push(0, "ResizeStage")
+	+ CALL
+	+ POP
+	+ unless(
+		read("_root", "replayLevel") + NOT,
+		push("currentPosition")
+		+ read("menuData", "belts", "length")
+		+ read("_root", "replayLevel")
+		+ push(1)
+		+ SUBTRACT
+		+ SUBTRACT
+		+ SET
+		+ read("_root")
+		+ push("replayLevel", 0)
+		+ SET_MEMBER,
+	)
+)
+# The info button of the path is the round "i" of the game's camera screen. A tap on it opens the game's small window
+# with one sentence. A tap at any place or the Back button closes only the window: the game asks entry 1 of
+# backButtonArray before entry 0, which closes the path. The button follows the header, which slides in and out.
+TEXT_TABLE = "assets/Media/Translations/TranslationDB.dat"
+INFO_TEXTS = {
+	"US ENGLISH": "Tap an earned belt to watch its cutscene again.",
+	"SPANISH": "Toca un cinturón conseguido para ver otra vez su escena.",
+	"FRENCH": "Touche une ceinture obtenue pour revoir sa scène.",
+	"GERMAN": "Tippe auf einen erhaltenen Gürtel, um seine Szene noch einmal zu sehen.",
+	"ITALIAN": "Tocca una cintura ottenuta per rivedere la sua scena.",
+}
+CAMERA = "Media/UI/Canvas/common/camera.gfx"
+CAMERA_SHA256 = "634387a9334935f8edbac26911ac86af24e12619813b98c111c9ea793a968468"
+PATH_SCREEN = "Media/UI/Canvas/belt_progress/belt_progress.gfx"
+INFO_PICTURE = "_btn_hud_instructions.png.webp"
+# offset and size of the tags in the camera screen, and the places of the ids in them: picture, its shape, touch area
+# (96 units wide), button
+INFO_TAGS = (
+	(0x943, 72, ((6, 300),)),
+	(0x6AB0, 57, ((6, 301), (27, 300))),
+	(0x6AE9, 38, ((6, 302),)),
+	(0x6B0F, 276, ((6, 303), (15, 301), (23, 302))),
+)
+PATH_ROOT = read("mc_frame", "_parent")
+CLOSE_BUTTON = read("mc_frame", "mc_title", "btn_close")
+INFO_TEXT = read("mc_info", "txt_title")
+
+
+def scale_to(clip, value):
+	return b"".join(clip + push(side) + value + SET_MEMBER for side in ("_xscale", "_yscale"))
+
+
+CLOSE_INFO = (
+	push(0)
+	+ read("mc_info")
+	+ push("removeMovieClip")
+	+ CALL_METHOD
+	+ POP
+	+ read("_root", "backButtonArray")
+	+ push(1, 0)
+	+ SET_MEMBER
+)
+OPEN_INFO = (
+	push("clicked", 1)
+	+ read("this")
+	+ push("gotoAndPlay")
+	+ CALL_METHOD
+	+ POP
+	+ push("PrimaryButton", 1, "PlaySound")
+	+ CALL
+	+ POP
+	+ push(5001, "mc_info", "mc_info", 3)
+	+ PATH_ROOT
+	+ push("attachMovie")
+	+ CALL_METHOD
+	+ POP
+	+ scale_to(read("mc_info"), read("mc_frame", "_xscale"))
+	+ read("mc_info")
+	+ push("_x")
+	+ read("Stage", "width")
+	+ push(2)
+	+ DIVIDE
+	+ SET_MEMBER
+	+ read("mc_info")
+	+ push("_y")
+	+ read("screenScale")
+	+ push(226)
+	+ MULTIPLY
+	+ SET_MEMBER
+	+ INFO_TEXT
+	+ push("text", "TXT_BELT_REPLAY_INFO")
+	+ SET_MEMBER
+	+ INFO_TEXT
+	+ push("autoSize", True)
+	+ SET_MEMBER
+	+ INFO_TEXT
+	+ push("_y", 0)
+	+ read("mc_info", "txt_title", "_height")
+	+ push(2)
+	+ DIVIDE
+	+ SUBTRACT
+	+ SET_MEMBER
+	+ read("mc_info")
+	+ push("onRelease")
+	+ read("CloseInfo")
+	+ SET_MEMBER
+	+ read("_root", "backButtonArray")
+	+ push(1, "callBack")
+	+ read("CloseInfo")
+	+ push(1)
+	+ NEW_OBJECT
+	+ SET_MEMBER
+)
+INFO_BUTTON = (
+	PATH_ROOT
+	+ push("CloseInfo")
+	+ function(CLOSE_INFO)
+	+ SET_MEMBER
+	+ push(5000, "btn_info", "btn_info", 3)
+	+ PATH_ROOT
+	+ push("attachMovie")
+	+ CALL_METHOD
+	+ POP
+	+ read("btn_info")
+	+ push("_alpha", 0)
+	+ SET_MEMBER
+	+ read("btn_info")
+	+ push("onEnterFrame")
+	+ function(
+		scale_to(read("this"), read("mc_frame", "_xscale"))
+		# in the place of the close button, which this screen hides, or beside it
+		+ read("this")
+		+ push("_x")
+		+ CLOSE_BUTTON
+		+ push("_x")
+		+ MEMBER
+		+ CLOSE_BUTTON
+		+ push("_visible")
+		+ MEMBER
+		+ push(96)
+		+ MULTIPLY
+		+ SUBTRACT
+		+ read("screenScale")
+		+ MULTIPLY
+		+ SET_MEMBER
+		+ read("this")
+		+ push("_y")
+		+ read("mc_frame", "mc_title", "_y")
+		+ push(-56)
+		+ SUBTRACT
+		+ read("screenScale")
+		+ MULTIPLY
+		+ SET_MEMBER
+		+ read("this")
+		+ push("_alpha")
+		+ read("mc_frame", "mc_title", "_alpha")
+		+ SET_MEMBER
+	)
+	+ SET_MEMBER
+	+ read("btn_info")
+	+ push("onRelease")
+	# MenuClose clears entry 0: no window after that
+	+ function(unless(read("_root", "backButtonArray") + push(0) + MEMBER + NOT, OPEN_INFO))
+	+ SET_MEMBER
+)
+REWIND_STEP = TIMER + read("rewindTime") + SUBTRACT + push(30) + MULTIPLY + push(1000) + DIVIDE + SUBTRACT
 LEVEL_NAME = read("mc_experience", "bg", "mc_ninjaName")
 LEVEL_NAME_TEXT = read("mc_experience", "bg", "mc_ninjaName", "mc_texts", "txt_title")
 LEVEL_NAME_NUMBER = read("mc_experience", "bg", "mc_ninjaName", "mc_texts", "txt_level")
-# The three screens of --name-editor: file, SHA-256, offset of the script's tag, and the edits as (start, end, new code).
+# The loading screen has the scale of its picture, which fills the height. Its texts are 578 units wide, but a screen of
+# 9:19.5 shows only 473. So the two texts get a scale that fits the width, with a margin of 6.5 % at each side:
+# `fit = Math.min(100, Stage.width * 15 / bg._yscale)`
+LOADING_TEXTS = (
+	push("fit", 100)
+	+ read("Stage", "width")
+	+ push(15)
+	+ MULTIPLY
+	+ read("bg", "_yscale")
+	+ DIVIDE
+	+ push(2)
+	+ read("Math")
+	+ push("min")
+	+ CALL_METHOD
+	+ LOCAL
+	+ b"".join(
+		read("mc_main", "mc_content", clip) + push(side) + read("fit") + SET_MEMBER
+		for clip in ("mc_hint", "btn_policy")
+		for side in ("_xscale", "_yscale")
+	)
+)
+# The four screens of --name-editor: file, SHA-256, offset of the script's tag, and the edits as (start, end, new code).
 SCREENS = (
+	(
+		"Media/UI/Canvas/common/loading.gfx",
+		"1b3bdf8bae731de97d6527d9d14ebc05d093f1a19fefac06307261abec1db4ab",
+		0x788,
+		# the end of ResizeStage
+		((0xCD4, 0xCD4, LOADING_TEXTS),),
+	),
 	(
 		"Media/UI/Canvas/customisation/customisation.gfx",
 		"c6516442c851c6e18edd7e64cc57e3570d585f6bab3edcdb9720fdd15ed6ccd1",
@@ -725,7 +1167,7 @@ SCREENS = (
 		),
 	),
 	(
-		"Media/UI/Canvas/belt_progress/belt_progress.gfx",
+		PATH_SCREEN,
 		"d9a4be8ba670d7d9965e64fce50f1c4b54ae05f97db0dee13e736cf7155d6b3a",
 		0x4F49,
 		(
@@ -759,6 +1201,10 @@ SCREENS = (
 					+ POP,
 				),
 			),
+			# CreateMenu, after the list of the levels and before `if (belts.length - currentPosition < 3)`
+			(0x99DF, 0x99DF, PATH_POSITION + INFO_BUTTON),
+			# MenuItemPressed_NoDrag: a tap on a belt that REPLAY_START accepts closes the screen, and the ceremony begins
+			(0x9FF1, 0x9FF1, REPLAY),
 		),
 	),
 	(
@@ -814,6 +1260,24 @@ SCREENS = (
 			(0x5DA0, 0x5DA0, fade(LEVEL_NAME, 100, "easeInOut")),
 		),
 	),
+	(
+		"Media/UI/Canvas/shop/currency_offer.gfx",
+		"11c05ae09fcd9511949dfd568b38667186040e911c6a6dcaa34ef34a599326f6",
+		0x10C5,
+		# "You need more gems!" lists three packs. Leave out CreatePackage there: its button "Show more" opens the store
+		((0x2BC5, 0x2BDA, b""),),
+	),
+	(
+		"Media/UI/Icons/Story/Book/act4/A4_F1.gfx",
+		"cd0005275a37073ccda246cf03d77ea404ff51928d3d32db3765af307397e01b",
+		0x65A,
+		(
+			# Rewind counts down by 1 in each enterFrame, 30 times a second: count by the clock
+			(0x8D8, 0x8D8, push("rewindTime") + TIMER + LOCAL),
+			(0x942, 0x943, REWIND_STEP),
+			(0x944, 0x944, push("rewindTime") + TIMER + SET),
+		),
+	),
 )
 
 
@@ -839,18 +1303,74 @@ def splice(code, start, end, new):
 	return bytes(out)
 
 
-def patch_screen(gfx, sha256, tag, edits):
+def read_movie(gfx, sha256):
 	"""A .gfx file is 16 bytes of header, with the size of the movie in the last four, and the movie as a zlib stream."""
 	if hashlib.sha256(gfx).hexdigest() != sha256:
 		die("the OBB has another version of the screens: not the 1.33.5 data this tool knows")
-	movie = zlib.decompress(gfx[16:])
+	return zlib.decompress(gfx[16:])
+
+
+def new_tag(code, body):
+	return struct.pack("<HI", code << 6 | 63, len(body)) + body
+
+
+def info_tags(camera):
+	"""The parts of the info button and its window, for the library of the path screen."""
+	out = b""
+	for start, size, ids in INFO_TAGS:
+		part = bytearray(camera[start : start + size])
+		for at, number in ids:
+			struct.pack_into("<H", part, at, number)
+		out += part
+	window = b"..\\!library\\popups.swf\0" + struct.pack("<BBHH", 1, 0, 1, 304) + b"popup_small\0"
+	font = b"..\\..\\Fonts\\gfxfontlib.swf\0" + struct.pack("<BBHH", 1, 0, 1, 307) + b"$ui_body_font\0"
+	# a text field from -218 to 218 (4360 twips), dark grey, centred, with word wrap, in font 307 of size 28
+	bounds = int("01110" + "".join(f"{v & 0x3FFF:014b}" for v in (-4360, 4360, 0, 2400)) + "000", 2).to_bytes(8, "big")
+	text = struct.pack("<H", 305) + bounds + bytes.fromhex("6d31") + struct.pack("<HH", 307, 560)
+	text += bytes.fromhex("333333ff 02 0000 0000 0000 0000 00")
+	# the touch area at 40 times its size covers the screen, so that no tap reaches a belt while the window is open
+	matrix = int("110111" + f"{40 << 16:023b}" * 2 + "0" * 12, 2).to_bytes(8, "big")
+	clip = struct.pack("<HH", 306, 1) + new_tag(26, struct.pack("<BHH", 0x06, 1, 302) + matrix)
+	clip += new_tag(26, struct.pack("<BHHB", 0x06, 2, 304, 0))
+	clip += new_tag(26, struct.pack("<BHHB", 0x26, 3, 305, 0) + b"txt_title\0")
+	clip += struct.pack("<HH", 1 << 6, 0)
+	out += new_tag(71, window) + new_tag(71, font) + new_tag(37, text) + new_tag(39, clip)
+	return out + new_tag(56, struct.pack("<HH", 2, 303) + b"btn_info\0" + struct.pack("<H", 306) + b"mc_info\0")
+
+
+def add_text(table):
+	"""Add TXT_BELT_REPLAY_INFO to the game's text table: the languages, the number of texts, then each key and its texts."""
+	names, at = [], 4
+	for _ in range(struct.unpack_from("<I", table)[0]):
+		size = struct.unpack_from("<I", table, at)[0]
+		names.append(table[at + 4 : at + 4 + size].decode())
+		at += size + 5
+	if names[:5] != list(INFO_TEXTS):
+		die("the text table has other languages: not the 1.33.5 package this tool knows")
+	# the game never offers the other six languages
+	texts = [INFO_TEXTS.get(name, INFO_TEXTS["US ENGLISH"]) for name in names]
+	entry = b"".join(struct.pack("<I", len(s.encode())) + s.encode() + b"\0" for s in ("TXT_BELT_REPLAY_INFO", *texts))
+	return table[:at] + struct.pack("<I", struct.unpack_from("<I", table, at)[0] + 1) + table[at + 4 :] + entry
+
+
+def patch_screen(gfx, sha256, tag, edits, new_tags=b""):
+	movie = read_movie(gfx, sha256)
 	start = tag + 6  # the tag has a 2-byte code and a 4-byte length before the script
 	end = start + struct.unpack_from("<I", movie, tag + 2)[0]
 	code = movie[start:end]
 	for first, last, new in reversed(edits):
 		code = splice(code, first - start, last - start, new)
-	size = struct.pack("<I", start + len(code) + len(movie) - end)
-	movie = movie[:4] + size + movie[8 : tag + 2] + struct.pack("<I", len(code)) + code + movie[end:]
+	size = struct.pack("<I", len(new_tags) + start + len(code) + len(movie) - end)
+	movie = (
+		movie[:4]
+		+ size
+		+ movie[8:tag]
+		+ new_tags
+		+ movie[tag : tag + 2]
+		+ struct.pack("<I", len(code))
+		+ code
+		+ movie[end:]
+	)
 	return gfx[:12] + size + zlib.compress(movie, 9)
 
 
@@ -877,7 +1397,8 @@ def main():
 		"--name-editor",
 		type=Path,
 		metavar="OBB",
-		help="switch on the game's editor for the ninja's name; reads three screens from the game's main.*.obb",
+		help="switch on the game's editor for the ninja's name, and let a tap on a reached belt play its ceremony again; "
+		"reads four screens from the game's main.*.obb",
 	)
 	p.add_argument(
 		"--keystore",
@@ -893,7 +1414,10 @@ def main():
 			for name, *change in SCREENS:
 				if name not in obb.namelist():
 					die(f"{args.name_editor} has no {name}")
-				screens[f"assets/{name}"] = patch_screen(obb.read(name), *change)
+				new_tags = info_tags(read_movie(obb.read(CAMERA), CAMERA_SHA256)) if name == PATH_SCREEN else b""
+				screens[f"assets/{name}"] = patch_screen(obb.read(name), *change, new_tags)
+			picture = obb.read(str(Path(CAMERA).with_name(INFO_PICTURE)))
+			screens[f"assets/{Path(PATH_SCREEN).with_name(INFO_PICTURE)}"] = picture
 
 	with tempfile.TemporaryDirectory() as tmp:
 		unsigned, aligned = Path(tmp) / "unsigned.apk", Path(tmp) / "aligned.apk"
@@ -908,12 +1432,24 @@ def main():
 				data = src.read(item)
 				if item.filename == LIB:
 					data = patch_lib(data, args.fps, args.free_store, bool(screens))
+				elif item.filename == LIB_32:
+					data = bytearray(data)
+					patch_bytes(data, *VERSION_READ_32)
 				elif item.filename == "AndroidManifest.xml":
-					data = remove_storage_access(patch_min_sdk(patch_config_changes(patch_app_class(data))))
+					data = remove_storage_access(patch_versions(patch_config_changes(patch_app_class(data))))
+					for twin in TWINS:
+						data = add_twin(data, *twin)
 					if args.debuggable:
 						data = patch_manifest(data)
 					data = add_save_kit(data)
+				elif item.filename == TEXT_TABLE and screens:
+					data = add_text(data)
+				elif item.filename == "classes.dex":
+					data = patch_dex(data)
+					item.filename = "classes4.dex"  # Android takes a class from the first file that has it
 				dst.writestr(item, data, compress_type=item.compress_type)
+			notifications = zlib.decompress(base64.b64decode(NOTIFICATION_DEX))
+			dst.writestr("classes.dex", notifications, compress_type=zipfile.ZIP_DEFLATED)
 			dst.writestr("classes2.dex", base64.b64decode("".join(CUTOUT_DEX)), compress_type=zipfile.ZIP_DEFLATED)
 			save_kit = zlib.decompress(base64.b64decode(SAVE_KIT_DEX))
 			dst.writestr("classes3.dex", save_kit, compress_type=zipfile.ZIP_DEFLATED)
