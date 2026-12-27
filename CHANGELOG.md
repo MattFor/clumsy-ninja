@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Windows about packs, sales and a sign-in no longer open by themselves, and the game no longer asks for a rating. The
   store still opens from its button.
 - With `--name-editor`, the window "You need more gems!" lists no packs. Its button opens the store.
-- A patched copy has a higher version code than the original, so Android installs it as an update.
+- The version code goes up with each release, so a new patched copy installs over an older one with the same key.
 
 ### Fixed
 
