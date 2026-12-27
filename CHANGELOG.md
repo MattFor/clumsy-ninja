@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `clumsy-ninja-patcher.apk` makes the patched game on the phone from the player's own APK and OBB file. It needs no
+  computer and holds no file of the game.
+- `--data-inside` puts the data file of the game into the APK. The phone then needs no second file.
 - A tap on a reached belt of the Ninja Path plays the ceremony of that belt again. The replay gives no rewards and
   changes nothing in the save. An info button on the path explains it. This is part of `--name-editor`.
 - The settings page has a button for `ko-fi.com/mattfor` in place of a line of text.
@@ -45,14 +48,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A new install on Android 13 or later stopped at a question for the storage permission. The game now starts without it.
-- The screen no longer turns off while you watch the ninja.
+- The screen no longer turns off while the player watches the ninja.
 - A change to dark mode or a new Bluetooth keyboard no longer restarts the game's window.
 
 ### Changed
 
 - A patched copy needs Android 8 or later. On Android 8 to 10, a saved photo no longer reaches the gallery.
 - A backup no longer needs `--debuggable`.
-- A new signing key is readable by your user alone.
+- A new signing key is readable by its owner alone.
 
 ## [1.2.0] - 02:05 CET 20-12-2026
 
@@ -75,7 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `clumsy-ninja-patch` patches your own copy of Clumsy Ninja 1.33.5 for Android and signs the result with a key that it keeps.
+- `clumsy-ninja-patch` patches a copy of Clumsy Ninja 1.33.5 for Android and signs the result with a key that it keeps.
 - Every patched copy has a touch fix for phones with a camera cutout: a touch lands under the finger.
 - Every patched copy moves the camera with the finger on every frame, not in jumps.
 - `--free-store` makes every purchase in the store free.

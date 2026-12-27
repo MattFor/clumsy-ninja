@@ -132,7 +132,7 @@ Measured on a Galaxy S24 Ultra with Android 17 and a 120 Hz display: 30 frames p
 > Mode 0 ties the physics to the real frame time, and the game never shipped with it. Long play at 120 is not tested
 > yet. `--fps 60` is not measured on a device.
 
-The menus stay at 30 frames per second. Each menu is a Scaleform movie with its own frame rate in the data file. Its
+Without `--name-editor`, the menus stay at 30 frames per second. Each menu is a Scaleform movie with its own frame rate in the data file. Its
 tweens run on time, so a higher rate makes them smoother. But most menus also hold timeline animations, which advance
 one step per frame: at 120 they would run four times too fast.
 
@@ -282,6 +282,35 @@ patched copy names the file `.jpg`. An older photo is complete: rename it from `
 The page ends with the revision and the build version of the game. Every patched copy adds the release of this tool and a
 button that opens `ko-fi.com/mattfor` in the browser. The original credits stay as they are.
 
+## Patcher app
+
+Each release has `clumsy-ninja-patcher.apk`. It makes the patched copy on a phone with Android 13 or later, without a
+computer and without a network. It holds no file of the game. The player brings two files, and the app checks both:
+
+| File                                              | Size              | SHA-256                                                            |
+|---------------------------------------------------|-------------------|--------------------------------------------------------------------|
+| APK of version 1.33.5                             | 27,602,986 bytes  | `9f5a95d50e0e68e9c04754be2ecbc466a7eb958a15411b5c08a773bc8b46957d` |
+| `main.13300053.com.naturalmotion.clumsyninja.obb` | 157,213,966 bytes | `4dfbc58b0b5379a235de5ae467ae94f0671eeb2a06cd847747663a931cb29173` |
+
+The copy runs at 120 frames per second and has its data file inside. The app needs about 700 MB of free storage while it
+builds.
+
+[Patcher apps](https://github.com/MattFor/android-game-ports/blob/master/docs/details.md#patcher-apps) in Android Game
+Ports has the steps, the questions that Android and Google Play Protect ask, and what a scan sends to Google. The
+signing key stays in the app, so keep it for updates.
+
+`--data-inside` puts the data file into the APK. No app may write into the data folder of another one, so the game itself
+copies the file there at its first start. The data then takes its 157 MB twice.
+
+`patcher/clumsy-ninja/recipe` says what the app copies from the original and what it changes. The scripts of
+[android-game-ports](https://github.com/MattFor/android-game-ports) make the recipe and the app. Make the recipe again
+after each change of `bin/` and for each release:
+
+```sh
+.github/bump-version X.Y.Z    # writes the version first, then asks for the recipe
+EDITION_VERSION=X.Y.Z ../../bash/android-game-ports/patcher/recipe "$PWD/patcher/clumsy-ninja" GAME_APK
+```
+
 ## Install the patched copy
 
 > [!CAUTION]
@@ -295,7 +324,7 @@ adb shell mkdir -p /sdcard/Android/obb/com.naturalmotion.clumsyninja
 adb push obb/. /sdcard/Android/obb/com.naturalmotion.clumsyninja/
 ```
 
-Push the data file before the first start: Android gives it to the game then. The game deletes a data file that it
+A copy made with `--data-inside` needs only the first two commands. For the others, push the data file before the first start: Android gives it to the game then. The game deletes a data file that it
 cannot open, so keep the copy on the computer. To go back, remove the patched copy and install the game from Google Play
 again.
 

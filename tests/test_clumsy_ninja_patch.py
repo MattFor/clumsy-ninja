@@ -239,6 +239,17 @@ class Cutout(unittest.TestCase):
 		self.assertEqual(struct.unpack_from("<I", dex, 32)[0], len(dex))  # file size in the header
 		self.assertIn(("L" + patch.APP_CLASS[1].replace(".", "/") + ";").encode(), dex)
 		self.assertIn(b"layoutInDisplayCutoutMode", dex)
+		self.assertIn(patch.DATA_INSIDE.removeprefix("assets/").encode(), dex)
+
+
+class PatcherApp(unittest.TestCase):
+	def test_parts_are_the_classes_of_the_tool(self):
+		script = TOOL.parent.parent / "patcher/clumsy-ninja/own.sh"
+		with tempfile.TemporaryDirectory() as tmp:
+			subprocess.run([script, tmp], check=True)
+			parts = {path.name: path.read_bytes() for path in Path(tmp).iterdir()}
+		self.assertEqual(sorted(parts), ["classes.dex", "classes2.dex", "classes3.dex"])
+		self.assertEqual(parts["classes2.dex"], base64.b64decode("".join(patch.CUTOUT_DEX)))
 
 
 class Library(unittest.TestCase):

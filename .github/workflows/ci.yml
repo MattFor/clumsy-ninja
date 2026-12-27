@@ -5,6 +5,7 @@ on:
     branches: [master]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -45,8 +46,9 @@ jobs:
       - name: Shell
         run: |
           sh -n install
-          shellcheck install
-          shfmt -d -i 4 -ci -bn install
+          scripts=(install patcher/*/*.sh .github/bump-version)
+          shellcheck "${scripts[@]}"
+          shfmt -d -i 4 -ci -bn "${scripts[@]}"
 
       - name: Prettier
         run: npx --yes prettier@3.9.6 --check .
